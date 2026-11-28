@@ -820,3 +820,56 @@ def test_subscription_shows_each_attempt_in_order(page: Page, web_app_html: str)
     harness.payload["subscription"]["error"] = ""
     page.evaluate("fetchStatus(true)")
     expect(page.locator("#subscriptionAttemptLog")).to_be_hidden()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_expired_ingress_recovers_in_place(page: Page, web_app_html: str, legacy: bool):
+    root = "https://app.test/api/hassio_ingress/test/"
+    payload = base_payload()
+    expired = False
+    commands = []
+
+    def respond(route: Route):
+        path = route.request.url.removeprefix(root).split("?")[0]
+        if route.request.method == "POST":
+            commands.append(path)
+        if expired and "ingress_session=fresh" not in (route.request.header_value("cookie") or ""):
+            route.fulfill(status=401)
+        elif path == "api/status":
+            route.fulfill(json=payload)
+        elif path == "api/logs":
+            route.fulfill(json={"lines": ["new logs" if expired else "old logs"]})
+        else:
+            route.fulfill(json={})
+
+    page.route(root + "api/**", respond)
+    page.route(root, lambda r: r.fulfill(content_type="text/html", body=web_app_html.replace(
+        "'https://app.test/'", "window.location.href")))
+    page.route("https://app.test/app/test_slug", lambda r: r.fulfill(content_type="text/html", body=f"""
+        <home-assistant></home-assistant>
+        <script>
+          window.calls = [];
+          document.querySelector('home-assistant').hass = {{callWS: async (msg) => {{
+            calls.push(msg);
+            if ({json.dumps(legacy)} && msg.type === 'supervisor/ingress/session')
+              throw {{code: 'unknown_command'}};
+            return {{session: 'fresh'}};
+          }}}};
+        </script><iframe src="{root}"></iframe>"""))
+    page.goto("https://app.test/app/test_slug")
+    frame = page.frame_locator("iframe")
+    expect(frame.locator("#activeName")).to_have_text("Active Finland")
+    frame.locator("#logsButton").click()
+    expect(frame.locator("#logsContent")).to_have_text("old logs")
+    assert page.evaluate("calls") == []
+    expired = True
+    frame.locator("body").evaluate("""() => {
+      testCandidates();
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    expect(frame.locator("#logsContent")).to_have_text("new logs")
+    assert commands == ["api/test"]
+    calls = [{"type": "supervisor/ingress/session", "slug": "test_slug"}]
+    if legacy:
+        calls.append({"type": "supervisor/api", "endpoint": "/ingress/session", "method": "post"})
+    assert page.evaluate("calls") == calls

@@ -33,6 +33,90 @@ const state = {
 const $ = (id) => document.getElementById(id);
 const api = (path) => new URL(path.replace(/^\//, ''), window.location.href.endsWith('/') ? window.location.href : `${window.location.href}/`).toString();
 
+// Home Assistant owns the authenticated connection and the Ingress cookie.
+const ingressFrame = window.parent !== window && location.pathname.startsWith('/api/hassio_ingress/');
+const ingressInterrupted = new Error('Запрос не выполнен. Повторите действие.');
+let ingressGeneration = 0;
+let ingressRecovering = false;
+let ingressRetryDelay = 1000;
+
+async function requestIngressSession() {
+  const panel = window.frameElement?.getRootNode().host;
+  const hass = panel?.hass || window.parent.document.querySelector('home-assistant')?.hass;
+  if (!hass) return;
+  const path = window.parent.location.pathname;
+  const slug = panel?.panel?.config?.addon || path.match(/^\/(?:app\/|hassio\/ingress\/)?([^/]+)/)?.[1];
+  let result;
+  try {
+    result = await hass.callWS({ type: 'supervisor/ingress/session', slug });
+  } catch (error) {
+    if (error?.code !== 'unknown_command') throw error;
+    result = await hass.callWS({ type: 'supervisor/api', endpoint: '/ingress/session', method: 'post' });
+  }
+  return result?.session;
+}
+
+async function renewIngressSession() {
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error('Ingress timeout')), 15000);
+    });
+    const session = await Promise.race([requestIngressSession(), timeout]);
+    if (!session) return;
+    const secure = location.protocol === 'https:' ? ';Secure' : '';
+    document.cookie = `ingress_session=${session};path=/api/hassio_ingress/;SameSite=Strict${secure}`;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function recoverIngress() {
+  if (document.hidden) return;
+  try {
+    const readStatus = () => fetch(api('api/status'), {
+      cache: 'no-store', signal: AbortSignal.timeout(15000),
+    });
+    // The host may already have refreshed the cookie while the phone was waking.
+    let response = await readStatus();
+    if (response.status === 401) {
+      await renewIngressSession();
+      response = await readStatus();
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    render(payload);
+    ingressRecovering = false;
+    ingressRetryDelay = 1000;
+    fetchThroughput();
+    if (state.logsOpen) fetchLogs();
+  } catch (_error) {
+    window.setTimeout(scheduleIngressRecovery, ingressRetryDelay);
+    ingressRetryDelay = Math.min(30000, ingressRetryDelay * 2);
+  }
+}
+
+let recoveryAttempt = null;
+function scheduleIngressRecovery() {
+  if (ingressRecovering && !recoveryAttempt && !document.hidden) {
+    recoveryAttempt = recoverIngress().finally(() => { recoveryAttempt = null; });
+  }
+}
+
+async function fetchApi(path, options) {
+  if (ingressRecovering) throw ingressInterrupted;
+  const generation = ingressGeneration;
+  const response = await fetch(api(path), options);
+  if (generation !== ingressGeneration) throw ingressInterrupted;
+  if (ingressFrame && response.status === 401) {
+    ingressGeneration++;
+    ingressRecovering = true;
+    scheduleIngressRecovery();
+    throw ingressInterrupted;
+  }
+  return response;
+}
+
 let hapticMessageId = 1;
 let lastHapticAt = 0;
 
@@ -967,12 +1051,12 @@ function moveLogSearch(direction) {
 }
 
 async function fetchLogs(forceScroll = false) {
-  if (state.logsFetchInFlight) return;
+  if (state.logsFetchInFlight || ingressRecovering) return;
   state.logsFetchInFlight = true;
   const content = $('logsContent');
   const wasNearBottom = content.scrollHeight - content.scrollTop - content.clientHeight < 80;
   try {
-    const response = await fetch(api('api/logs?limit=2500'), { cache: 'no-store' });
+    const response = await fetchApi('api/logs?limit=2500', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
     const nextLines = Array.isArray(payload.lines) ? payload.lines.map((line) => String(line)) : [];
@@ -987,6 +1071,7 @@ async function fetchLogs(forceScroll = false) {
       });
     }
   } catch (error) {
+    if (error === ingressInterrupted || ingressRecovering) return;
     $('logsMeta').textContent = 'Ошибка загрузки · повторная попытка';
     if (!state.logsLines.length && !logSelectionActive()) {
       content.textContent = `Не удалось загрузить логи: ${error.message}`;
@@ -1099,7 +1184,7 @@ function statusRefreshPaused() {
 }
 
 async function fetchStatus(force = false) {
-  if (!force && state.statusController) return;
+  if (ingressRecovering || (!force && state.statusController)) return;
   if (!force && statusRefreshPaused()) {
     state.statusRefreshDeferred = true;
     return;
@@ -1109,14 +1194,14 @@ async function fetchStatus(force = false) {
   state.statusController = controller;
   const timer = window.setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(api('api/status'), { cache: 'no-store', signal: controller.signal });
+    const response = await fetchApi('api/status', { cache: 'no-store', signal: controller.signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
     if (controller !== state.statusController) return;
     render(payload);
     state.statusRefreshDeferred = false;
   } catch (error) {
-    if (controller !== state.statusController) return;
+    if (controller !== state.statusController || error === ingressInterrupted || ingressRecovering) return;
     $('statusDot').className = 'status-dot bad';
     $('xrayState').textContent = 'Интерфейс недоступен';
     toast(`Ошибка: ${error.message}`, true);
@@ -1147,15 +1232,16 @@ function renderThroughput(payload) {
 }
 
 async function fetchThroughput() {
-  if (state.throughputFetchInFlight) return;
+  if (state.throughputFetchInFlight || ingressRecovering) return;
   state.throughputFetchInFlight = true;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 5000);
   try {
-    const response = await fetch(api('api/throughput'), { cache: 'no-store', signal: controller.signal });
+    const response = await fetchApi('api/throughput', { cache: 'no-store', signal: controller.signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     renderThroughput(await response.json());
-  } catch (_error) {
+  } catch (error) {
+    if (error === ingressInterrupted || ingressRecovering) return;
     renderThroughput({ available: false });
   } finally {
     window.clearTimeout(timeout);
@@ -1164,7 +1250,7 @@ async function fetchThroughput() {
 }
 
 async function post(path, body = {}) {
-  const response = await fetch(api(path), {
+  const response = await fetchApi(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -1289,7 +1375,7 @@ async function convertSubscription() {
   try {
     button.disabled = true;
     toast('Конвертация подписки…');
-    const response = await fetch(api('api/subscription/convert'), { cache: 'no-store' });
+    const response = await fetchApi('api/subscription/convert', { cache: 'no-store' });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
       throw new Error(payload.error || `HTTP ${response.status}`);
@@ -1539,6 +1625,21 @@ $('applyRestartButton').addEventListener('click', () => {
 $('saveOnlyButton').addEventListener('click', hideRestartModal);
 $('cancelRestartButton').addEventListener('click', hideRestartModal);
 window.addEventListener('resize', () => window.requestAnimationFrame(positionLogFileControls));
+
+function refreshVisiblePanel() {
+  if (document.hidden) return;
+  if (ingressRecovering) {
+    scheduleIngressRecovery();
+    return;
+  }
+  fetchStatus(true);
+  fetchThroughput();
+  if (state.logsOpen) fetchLogs();
+}
+document.addEventListener('visibilitychange', refreshVisiblePanel);
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) refreshVisiblePanel();
+});
 
 async function pollStatus() {
   await fetchStatus();
