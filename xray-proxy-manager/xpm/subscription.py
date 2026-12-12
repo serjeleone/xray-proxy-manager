@@ -201,13 +201,17 @@ class SubscriptionMixin:
                 )))
 
         registry = self.state.setdefault('candidate_identities', {})
-        aliases = getattr(self, 'candidate_aliases', {}).copy()
+        # Legacy aliases describe this subscription, not every subscription ever seen.
+        aliases = {}
+        previous_by_key: dict[str, dict[str, Any]] = {}
+        for cid, data in registry.items():
+            previous_by_key.setdefault(data.get('key'), {})[cid] = data
         candidates: list[xpm_models.Candidate] = []
         groups: dict[str, dict[str, list[tuple[str, xpm_models.Candidate]]]] = {}
         for key, legacy_id, candidate in entries:
             groups.setdefault(key, {}).setdefault(candidate.config_revision, []).append((legacy_id, candidate))
         for key, revisions in sorted(groups.items()):
-            previous = {cid: data for cid, data in registry.items() if data.get('key') == key}
+            previous = previous_by_key.get(key, {})
             assigned = {}
             for revision in sorted(revisions):
                 match = next((cid for cid, data in previous.items() if data.get('revision') == revision), None)
@@ -637,6 +641,7 @@ class SubscriptionMixin:
             else:
                 self.state['subscription_error'] = download_error
                 self.state['subscription_last_error_at'] = xpm_common.now_ts()
+            self.prune_candidate_cache()
             self.save_latencies()
             self.save_state()
             self.next_update_at = (

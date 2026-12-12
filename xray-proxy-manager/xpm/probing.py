@@ -399,6 +399,7 @@ class ProbingMixin:
         final_message = 'Проверка завершена'
         try:
             completed = 0
+            last_saved_at = time.monotonic()
             with ThreadPoolExecutor(
                 max_workers=workers,
                 thread_name_prefix='xray-latency',
@@ -444,7 +445,6 @@ class ProbingMixin:
                                 fresh_results[target_id] = result
                                 self.latencies[target_id] = result
                             self.latency_checking_ids.discard(target_id)
-                            self.save_latencies()
                             job = self.state['jobs']['latency']
                             job.update({
                                 'progress': completed,
@@ -453,7 +453,12 @@ class ProbingMixin:
                                     if result['status'] == 'ok' else 'недоступен'
                                 ),
                             })
-                            self.save_state()
+                            # UI reads the in-memory results immediately. Bound
+                            # disk writes to batches, with a final flush below.
+                            if completed % 16 == 0 or time.monotonic() - last_saved_at >= 2:
+                                self.save_latencies()
+                                self.save_state()
+                                last_saved_at = time.monotonic()
 
             if fresh_results and not self.stop_event.is_set():
                 self.handle_draining_full_scan_results(fresh_results)
@@ -554,6 +559,8 @@ class ProbingMixin:
                 if candidate_ids is None and source in {'manual', 'auto-best', 'startup', 'subscription'}:
                     self.state['auto_best_check_last_at'] = xpm_common.now_ts()
                     self.settings_event.set()
+                self.prune_latency_versions()
+                self.save_latencies()
                 self.save_state()
                 self.start_pending_subscription_check()
 

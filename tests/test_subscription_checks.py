@@ -40,6 +40,8 @@ def test_successful_refresh_runs_full_check_and_resets_shared_schedule(
     instance.auto_checker_enabled = checker
     instance.auto_switch_best_enabled = switch
     instance.state['auto_best_check_last_at'] = 100
+    instance.state['candidate_identities'] = {'obsolete': {'key': 'key', 'revision': 'rev'}}
+    instance.latencies['obsolete'] = {'status': 'ok', 'latency_ms': 10}
     monkeypatch.setattr(m.common, 'now_ts', lambda: 1000)
     finished = threading.Event()
     job = instance.latency_job
@@ -65,6 +67,7 @@ def test_successful_refresh_runs_full_check_and_resets_shared_schedule(
         instance.refresh_subscription_job()
     assert finished.wait(5)
     assert set(instance.latencies) == {'current', 'added'}
+    assert 'obsolete' not in instance.state['candidate_identities']
     assert switches == (['added'] if checker and switch else [])
     assert instance.state['jobs']['latency']['scope'] == 'all'
     assert instance.state['auto_best_check_last_at'] == 1000

@@ -48,6 +48,7 @@ class XrayManager(
     def __init__(self) -> None:
         persistence.migrate_legacy_workdir()
         common.WORKDIR.mkdir(parents=True, exist_ok=True)
+        persistence.cleanup_atomic_temporary_files()
         # Remove the invalidly named temporary file left by 0.3.0, if present.
         common.CONFIG_PATH.with_suffix('.json.new').unlink(missing_ok=True)
 
@@ -411,6 +412,11 @@ class XrayManager(
                     self.active_candidate_id = ''
                     self.save_state()
                     self.start_xray()
+        # Also migrate when startup recovered from the cached subscription.
+        with self.lock:
+            if self.prune_candidate_cache():
+                self.save_latencies()
+                self.save_state()
 
     def run(self) -> None:
         self.state['jobs']['refresh'].update(running=True, startup=True)
