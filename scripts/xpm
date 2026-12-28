@@ -1,0 +1,39 @@
+#!/bin/bash
+set -euo pipefail
+APP_BASE='/Library/Application Support/XrayProxyManager'
+PLIST='/Library/LaunchDaemons/com.serjeleone.xray-proxy-manager.plist'
+SERVICE='system/com.serjeleone.xray-proxy-manager'
+case "${1:-status}" in
+ status)
+   launchctl print "$SERVICE" 2>/dev/null || sudo launchctl print "$SERVICE"
+   /usr/bin/curl --noproxy '*' --connect-timeout 2 -sS http://127.0.0.1:8080/api/health || true
+   printf '\n'
+   ;;
+ start)
+   sudo launchctl enable "$SERVICE"
+   if ! sudo launchctl print "$SERVICE" >/dev/null 2>&1; then sudo launchctl bootstrap system "$PLIST"; fi
+   sudo launchctl kickstart "$SERVICE"
+   ;;
+ stop)
+   sudo launchctl bootout "$SERVICE"
+   ;;
+ restart)
+   if sudo launchctl print "$SERVICE" >/dev/null 2>&1; then
+     sudo launchctl kill SIGTERM "$SERVICE"
+   else
+     sudo launchctl enable "$SERVICE"
+     sudo launchctl bootstrap system "$PLIST"
+   fi
+   ;;
+ open) /usr/bin/open http://127.0.0.1:8080 ;;
+ logs)
+   "$APP_BASE/runtime/python/bin/python3.12" - <<'PYLOG'
+import json, urllib.request
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+with opener.open('http://127.0.0.1:8080/api/logs',timeout=5) as response:
+    print('\n'.join(json.load(response)['lines']))
+PYLOG
+   ;;
+ config) printf '%s\n' "$APP_BASE/data/options.json" ;;
+ *) printf '%s\n' 'Usage: xpm {status|start|stop|restart|open|logs|config}' >&2; exit 2 ;;
+esac

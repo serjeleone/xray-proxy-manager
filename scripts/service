@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+RUNTIME_DIR="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+export XPM_DATA_DIR="/Library/Application Support/XrayProxyManager/data"
+export XRAY_LOCATION_ASSET="$RUNTIME_DIR/share/xray"
+export SSL_CERT_FILE="$RUNTIME_DIR/share/cacert.pem"
+export PYTHONUNBUFFERED=1
+export PYTHONDONTWRITEBYTECODE=1
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+unset PYTHONHOME PYTHONPATH HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+umask 077
+cd "$XPM_DATA_DIR"
+exec "$RUNTIME_DIR/python/bin/python3.12" "$RUNTIME_DIR/app/manager.py"

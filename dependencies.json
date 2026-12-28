@@ -1,0 +1,37 @@
+{
+  "xray_amd64": {
+    "name": "Xray-macos-64.zip",
+    "url": "https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-macos-64.zip",
+    "sha256": "feb840618e02b5df981a920f19b00222c5ff939dfde8e56ac2f7b2cf5a91e6da"
+  },
+  "xray_arm64": {
+    "name": "Xray-macos-arm64-v8a.zip",
+    "url": "https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-macos-arm64-v8a.zip",
+    "sha256": "c3557df4142391c5d10e9f05ef35bd7ed5ea0bb6e6d847eeb03ec350db2f130d"
+  },
+  "cpython_arm64": {
+    "name": "cpython-3.12.14+20260929-aarch64-apple-darwin-install_only_stripped.tar.gz",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260929/cpython-3.12.14%2B20260929-aarch64-apple-darwin-install_only_stripped.tar.gz",
+    "sha256": "1bb3e53d231ee2c8881e8daf6426f4dd95bff0dda496af0f3af300357aa998d0"
+  },
+  "cpython_amd64": {
+    "name": "cpython-3.12.14+20260929-x86_64-apple-darwin-install_only_stripped.tar.gz",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260929/cpython-3.12.14%2B20260929-x86_64-apple-darwin-install_only_stripped.tar.gz",
+    "sha256": "62891cf4a32ed18b6b4174def999184b5186371422c52dd92d941401db0f0e41"
+  },
+  "sing_amd64": {
+    "name": "sing-box-1.12.25-darwin-amd64.tar.gz",
+    "url": "https://github.com/SagerNet/sing-box/releases/download/v1.12.25/sing-box-1.12.25-darwin-amd64.tar.gz",
+    "sha256": "fb9cb2a1d3160b9ef4a288818286ad27711907228232b8d84410cad7e42726d8"
+  },
+  "sing_arm64": {
+    "name": "sing-box-1.12.25-darwin-arm64.tar.gz",
+    "url": "https://github.com/SagerNet/sing-box/releases/download/v1.12.25/sing-box-1.12.25-darwin-arm64.tar.gz",
+    "sha256": "a4a06d507f3f4d951490168d1372fce4c02db7211e88af9da13f93ed98068d5e"
+  },
+  "cacert": {
+    "name": "cacert.pem",
+    "url": "https://curl.se/ca/cacert-2026-09-25.pem",
+    "sha256": "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505"
+  }
+}
