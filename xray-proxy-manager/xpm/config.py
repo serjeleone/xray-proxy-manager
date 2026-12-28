@@ -140,3 +140,49 @@ def validate_routing_tags(config: dict[str, Any], enabled: bool) -> None:
     )
     if missing:
         raise ValueError(f'routing references missing outboundTag(s): {", ".join(missing)}')
+
+
+def normalize_outbound_settings(config: dict[str, Any]) -> None:
+    """Adapt only the runtime copy to the flat Xray-core 26.12 format."""
+    for outbound in config.get('outbounds') or []:
+        if not isinstance(outbound, dict):
+            continue
+        proxy = outbound.get('proxySettings')
+        if isinstance(proxy, dict):
+            tag = proxy.get('tag')
+            if tag:
+                stream = outbound.setdefault('streamSettings', {})
+                sockopt = stream.setdefault('sockopt', {})
+                if sockopt.get('dialerProxy') and sockopt['dialerProxy'] != tag:
+                    raise ValueError('Конфликт proxySettings.tag и dialerProxy')
+                sockopt['dialerProxy'] = tag
+            del outbound['proxySettings']
+
+        protocol = str(outbound.get('protocol', '')).lower()
+        if protocol in {'vless', 'vmess'}:
+            key = 'vnext'
+        elif protocol in {'trojan', 'shadowsocks', 'socks', 'http'}:
+            key = 'servers'
+        else:
+            continue
+        settings = outbound.get('settings')
+        if not isinstance(settings, dict) or key not in settings:
+            continue
+        endpoints = settings.pop(key)
+        if not isinstance(endpoints, list) or len(endpoints) != 1 or not isinstance(endpoints[0], dict):
+            raise ValueError(f'{protocol}: ожидался один сервер в settings.{key}')
+        endpoint = dict(endpoints[0])
+        users = endpoint.pop('users', None) or []
+        if not isinstance(users, list) or len(users) > 1 or (users and not isinstance(users[0], dict)):
+            raise ValueError(f'{protocol}: ожидается не более одной учётной записи в users')
+        if users:
+            endpoint.update(users[0])
+        if 'server' in endpoint and 'address' not in endpoint:
+            endpoint['address'] = endpoint.pop('server')
+        if isinstance(endpoint.get('port'), str) and endpoint['port'].isdigit():
+            endpoint['port'] = int(endpoint['port'])
+        if protocol in {'socks', 'http'}:
+            for legacy, name in (('username', 'user'), ('password', 'pass')):
+                if legacy in endpoint and name not in endpoint:
+                    endpoint[name] = endpoint.pop(legacy)
+        settings.update(endpoint)

@@ -542,3 +542,30 @@ def test_startup_does_not_retry_unexpected_runtime_errors(
     with pytest.raises(OSError, match="cannot write"):
         instance.start_subscription_candidate(first, initial=True)
     assert attempted == ["first"]
+
+
+@pytest.mark.parametrize('protocol', ['vless', 'vmess', 'trojan', 'shadowsocks', 'http', 'socks'])
+def test_nested_subscription_remains_intact_with_flat_runtime(m, manager_factory, protocol):
+    import copy
+    key = 'vnext' if protocol in ('vless', 'vmess') else 'servers'
+    endpoint = {'address': 'proxy.example', 'port': 443}
+    if key == 'vnext':
+        endpoint['users'] = [{'id': 'example-id', 'email': 'node'}]
+    elif protocol in ('http', 'socks'):
+        endpoint['users'] = [{'user': 'example-user', 'pass': 'example-pass'}]
+    else:
+        endpoint['password'] = 'example-pass'
+    source = {'outbounds': [{'tag': 'one', 'protocol': protocol, 'settings': {key: [endpoint]},
+                             'proxySettings': {'tag': 'direct'}, 'streamSettings': {'network': 'tcp'}}]}
+    original = copy.deepcopy(source)
+    app = manager_factory()
+    adapted = app.patch_inbounds(source, test_port=12345)
+    outbound = adapted['outbounds'][0]
+    assert source == original
+    assert 'proxySettings' not in outbound
+    assert outbound['streamSettings'] == {'network': 'tcp', 'sockopt': {'dialerProxy': 'direct'}}
+    assert outbound['settings'] == {
+        **{k: v for k, v in endpoint.items() if k != 'users'},
+        **endpoint.get('users', [{}])[0],
+    }
+    assert app.patch_inbounds(adapted, test_port=12345) == adapted

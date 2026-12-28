@@ -23,6 +23,7 @@ class RuntimeMixin:
         slot_tag: str | None = None,
     ) -> dict[str, Any]:
         result = copy.deepcopy(config)
+        xpm_config.normalize_outbound_settings(result)
         if test_port is not None:
             listen = '127.0.0.1'
             socks_tcp = test_port

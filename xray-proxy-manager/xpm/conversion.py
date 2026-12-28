@@ -140,11 +140,11 @@ def _sing_box_endpoint_ok(outbound: dict[str, Any]) -> bool:
     settings = outbound.get('settings')
     settings = settings if isinstance(settings, dict) else {}
     if protocol in {'vless', 'vmess'}:
-        server = _sing_box_first_dict(settings.get('vnext'))
-        user = _sing_box_first_dict(server.get('users'))
+        server = _sing_box_first_dict(settings.get('vnext')) or settings
+        user = _sing_box_first_dict(server.get('users')) or server
         return bool(str(server.get('address') or '')) and _sing_box_as_number(server.get('port')) is not None and bool(str(user.get('id') or ''))
     if protocol in {'trojan', 'shadowsocks', 'socks', 'http'}:
-        server = _sing_box_first_dict(settings.get('servers'))
+        server = _sing_box_first_dict(settings.get('servers')) or settings
         has_endpoint = bool(str(server.get('address') or server.get('server') or '')) and _sing_box_as_number(server.get('port')) is not None
         if not has_endpoint:
             return False
@@ -265,8 +265,8 @@ def _sing_box_make_node(entry: dict[str, Any]) -> dict[str, Any] | None:
     settings = settings if isinstance(settings, dict) else {}
 
     if protocol in {'vless', 'vmess'}:
-        server = _sing_box_first_dict(settings.get('vnext'))
-        user = _sing_box_first_dict(server.get('users'))
+        server = _sing_box_first_dict(settings.get('vnext')) or settings
+        user = _sing_box_first_dict(server.get('users')) or server
         node: dict[str, Any] = {
             'type': protocol,
             'tag': tag,
@@ -283,7 +283,7 @@ def _sing_box_make_node(entry: dict[str, Any]) -> dict[str, Any] | None:
         node['transport'] = _sing_box_make_transport(outbound)
         return _sing_box_compact(node)
 
-    server = _sing_box_first_dict(settings.get('servers'))
+    server = _sing_box_first_dict(settings.get('servers')) or settings
     if protocol == 'trojan':
         return _sing_box_compact({
             'type': 'trojan',
@@ -305,7 +305,7 @@ def _sing_box_make_node(entry: dict[str, Any]) -> dict[str, Any] | None:
             'plugin': server.get('plugin') or '',
             'plugin_opts': server.get('pluginOpts') or server.get('plugin_opts') or '',
         })
-    user = _sing_box_first_dict(server.get('users'))
+    user = _sing_box_first_dict(server.get('users')) or server
     if protocol == 'socks':
         return _sing_box_compact({
             'type': 'socks',
