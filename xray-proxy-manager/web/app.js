@@ -682,13 +682,11 @@ function renderCoreUpdate(payload) {
   const badge = $('coreUpdateBadge');
   const { version, installing } = payload.core_update || {};
   badge.hidden = !version;
-  badge.closest('.hero-primary-row').classList.toggle('has-core-update', Boolean(version));
   if (version) {
     badge.disabled = Boolean(installing || payload.jobs?.switch?.running || payload.jobs?.refresh?.startup);
     badge.setAttribute('aria-busy', String(Boolean(installing)));
     badge.title = (installing ? 'Установка' : 'Установить') + ' Xray-core ' + version;
     badge.setAttribute('aria-label', badge.title);
-    $('coreUpdateVersion').textContent = ' ' + version;
   }
   for (const event of payload.events || []) {
     if (event.id <= lastEventId) continue;

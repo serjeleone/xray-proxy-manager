@@ -875,20 +875,31 @@ def test_expired_ingress_recovers_in_place(page: Page, web_app_html: str, legacy
     assert page.evaluate("calls") == calls
 
 
-def test_core_update_badge_resizes_and_confirms_exact_version(page, web_app_html):
+def test_core_update_badge_stacks_and_confirms_exact_version(page, web_app_html):
     payload = base_payload()
-    payload['core_update'] = {'version': '26.12.22', 'installing': False}
+    payload['active']['name'] = '⬇️ Обходы белых списков ⬇️ — proxy-decoy-tiglebqplv-' * 3
     harness = open_app(page, web_app_html, payload)
     badge = page.locator('#coreUpdateBadge')
     for width in (1440, 412, 360, 320, 390):
         page.set_viewport_size({'width': width, 'height': 850})
+        def layout():
+            return [page.locator(selector).bounding_box() for selector in
+                    ('#activeName', '#throughputBadge', '#heroInfoStage', '.hero-actions', '#heroCard')]
+        harness.payload['core_update'] = {}
+        page.evaluate('fetchStatus(true)')
+        expect(badge).to_be_hidden()
+        before = layout()
+        harness.payload['core_update'] = {'version': '26.12.22', 'installing': False}
+        page.evaluate('fetchStatus(true)')
         expect(badge).to_be_visible()
-        assert page.locator('#coreUpdateVersion').is_visible() == (width > 320)
+        expect(badge).to_have_text('Xray')
+        expect(badge).to_have_attribute('aria-label', 'Установить Xray-core 26.12.22')
+        assert layout() == before
         speed = page.locator('#throughputBadge').bounding_box()
         box = badge.bounding_box()
         assert speed['width'] == 70 and speed['height'] == box['height'] == 26
-        assert speed['x'] - box['x'] - box['width'] == pytest.approx(6)
-        assert speed['y'] == box['y']
+        assert speed['x'] == box['x'] and box['width'] == 70
+        assert box['y'] - speed['y'] - speed['height'] == pytest.approx(6)
         assert page.locator('#trafficButton').bounding_box()['x'] < box['x']
         assert badge.evaluate('el => el.scrollWidth <= el.clientWidth')
     page.once('dialog', lambda dialog: dialog.dismiss())
@@ -906,3 +917,49 @@ def test_core_update_badge_resizes_and_confirms_exact_version(page, web_app_html
     page.evaluate('fetchStatus(true)')
     expect(badge).to_be_hidden()
     expect(page.locator('#toast')).to_have_text('Обновление завершено')
+
+
+def test_changelog_swallows_touch_scroll_at_both_edges(page, web_app_html):
+    page.set_viewport_size({'width': 446, 'height': 850})
+    cdp = page.context.new_cdp_session(page)
+    cdp.send('Emulation.setTouchEmulationEnabled', {'enabled': True})
+    payload = base_payload()
+    payload['release_notes'] = {'items': ['Обновление Xray-core'] * 8}
+    harness = open_app(page, web_app_html, payload)
+    popup = page.locator('#changelogPopover')
+    page.locator('#versionBadge').click()
+    expect(popup).to_be_visible()
+
+    def swipe(up=True):
+        box = popup.bounding_box()
+        x = box['x'] + box['width'] / 2
+        y = box['y'] + box['height'] * (0.8 if up else 0.2)
+        step = min(16, box['height'] / 20) * (-1 if up else 1)
+        for i in range(10):
+            cdp.send('Input.dispatchTouchEvent', {
+                'type': 'touchMove' if i else 'touchStart',
+                'touchPoints': [{'x': x, 'y': y + i * step}],
+            })
+        page.wait_for_timeout(120)
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        page.wait_for_timeout(100)
+
+    assert popup.evaluate('el => el.scrollHeight === el.clientHeight')
+    swipe()
+    assert page.evaluate('window.scrollY') == 0
+    harness.payload['release_notes']['items'] *= 10
+    page.evaluate('fetchStatus(true)')
+    swipe()
+    assert popup.evaluate('el => el.scrollTop') > 0
+    popup.evaluate('el => el.scrollTop = el.scrollHeight')
+    swipe()
+    assert page.evaluate('window.scrollY') == 0
+    popup.evaluate('el => el.scrollTop = 0')
+    page.evaluate('window.scrollTo(0, 100)')
+    swipe(up=False)
+    assert page.evaluate('window.scrollY') == 100
+    page.locator('#closeChangelogButton').click()
+    expect(popup).to_be_hidden()
+    page.mouse.move(200, 300)
+    page.mouse.wheel(0, 200)
+    page.wait_for_function('window.scrollY > 100')

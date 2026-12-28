@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#121212">
   <title>Xray Proxy Manager</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?ui=44">
+  <link rel="stylesheet" href="style.css?ui=45">
   <script id="initialStatus" type="application/json"><!--XPM_STATUS--></script>
-  <script src="app.js?ui=38" defer blocking="render"></script>
+  <script src="app.js?ui=39" defer blocking="render"></script>
 </head>
 <body>
   <main class="shell" style="visibility: hidden">
@@ -49,14 +49,14 @@
         </button>
         <h2><button id="switchHistoryToggle" class="outbound-history-toggle" type="button" aria-controls="switchHistory" aria-expanded="false" title="Показать график переключений за 12 часов"><span id="activeName">Активный outbound не определён</span></button></h2>
         <div class="hero-badges">
+          <button type="button" id="throughputBadge" class="throughput-badge" disabled aria-label="Переключить на следующий outbound" title="Входящая скорость активного слота"><span id="throughputValue">— МБ/с</span></button>
           <button type="button" id="coreUpdateBadge" class="core-update-badge" hidden>
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M10 1h4a1 1 0 0 1 1 1v7h3.3a1 1 0 0 1 .7 1.7l-6.3 6.4a1 1 0 0 1-1.4 0L5 10.7A1 1 0 0 1 5.7 9H9V2a1 1 0 0 1 1-1Z"/>
               <path fill-rule="evenodd" d="M2 16h5l3 3a3 3 0 0 0 4 0l3-3h5a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2Zm18 2.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"/>
             </svg>
-            <span>Xray<span id="coreUpdateVersion"></span></span>
+            <span>Xray</span>
           </button>
-          <button type="button" id="throughputBadge" class="throughput-badge" disabled aria-label="Переключить на следующий outbound" title="Входящая скорость активного слота"><span id="throughputValue">— МБ/с</span></button>
         </div>
       </div>
 
