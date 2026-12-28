@@ -4,7 +4,10 @@ import subprocess
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .core_updates import Core
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,8 @@ class XraySlot:
     drain_last_info_connections: int | None = None
     observed_outbound_tag: str = ''
     observed_outbound_at: int | None = None
+
+    core: Core | None = None
 
     def running(self) -> bool:
         return bool(self.process and self.process.poll() is None)

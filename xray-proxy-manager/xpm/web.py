@@ -238,9 +238,13 @@ class WebHandler(http.server.BaseHTTPRequestHandler):
         try:
             payload = self.read_json()
             if (path.endswith(('/api/select', '/api/test', '/api/mode', '/api/preferences',
-                               '/api/preferred-country', '/api/drain/stop'))
+                               '/api/preferred-country', '/api/drain/stop', '/api/core/install'))
                     and getattr(self.manager, 'state', {}).get('jobs', {}).get('refresh', {}).get('startup')):
                 self.send_json({'ok': False, 'error': 'Идёт стартовая проверка outbound'}, 409)
+                return
+            if path.endswith('/api/core/install'):
+                self.manager.request_core_install(payload.get('version'))
+                self.send_json({'ok': True}, 202)
                 return
             if path.endswith('/api/select'):
                 self.manager.select_candidate(str(payload.get('id') or ''))

@@ -1,5 +1,5 @@
 name: Xray Proxy Manager
-version: "1.0.3"
+version: "1.1.0"
 slug: xray-proxy-manager
 image: "ghcr.io/serjeleone/xray-proxy-manager"
 description: "Управление Xray через один или два SOCKS5-слота, проверка outbound и безопасное переключение"
@@ -27,6 +27,10 @@ options:
   config_index: 0
   update_interval_hours: 1
   user_agent: "XPM-HA-App"
+
+  xray_core_updates_enabled: true
+  xray_core_auto_install: false
+  xray_core_check_interval_hours: 24
 
   dual_slot_enabled: true
   socks_tcp_a: 10808
@@ -87,6 +91,10 @@ schema:
   config_index: int(0,)
   update_interval_hours: float(0,720)
   user_agent: str
+
+  xray_core_updates_enabled: bool
+  xray_core_auto_install: bool
+  xray_core_check_interval_hours: int(1,720)
 
   dual_slot_enabled: bool
   socks_tcp_a: port

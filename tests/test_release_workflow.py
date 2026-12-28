@@ -88,5 +88,5 @@ def test_release_notes_follow_versioned_commit_title(tmp_path, prefix):
     subprocess.run(['bash', '-e', '-c', script], cwd=tmp_path, check=True,
                    env={**os.environ, 'RELEASE_TAG': 'v0.9.7'}, capture_output=True)
     assert (tmp_path / 'release-notes.md').read_text() == (
-        '# Исправлено переключение слотов - v0.9.7\n\n- Первый пункт.\n- Второй пункт.\n'
+        '# v0.9.7 - Исправлено переключение слотов\n\n- Первый пункт.\n- Второй пункт.\n'
     )

@@ -496,7 +496,7 @@ jobs:
               ['git', 'log', '-1', '--format=%s', '--extended-regexp',
                f'--grep=^{re.escape(tag)} - '], text=True,
           ).strip()
-          title = f'{subject.removeprefix(tag + " - ")} - {tag}' if subject else tag
+          title = subject or tag
           body = section[0].split('\n', 1)[1].strip()
           Path('release-notes.md').write_text(f'# {title}\n\n{body}\n')
           PYNOTES
@@ -508,7 +508,7 @@ jobs:
         run: |
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
-              --title "$RELEASE_TAG" --notes-file release-notes.md
+              --title "$(head -n 1 release-notes.md | cut -c 3-)" --notes-file release-notes.md
           else
             gh release view "$RELEASE_TAG" --json body --jq .body > existing-release-notes.md
             python - <<'PYKEEP'

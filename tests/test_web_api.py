@@ -21,6 +21,7 @@ class FakeManager:
     def select_candidate(self, value): self.calls.append(("select", value))
     def request_latency_test(self, ids=None): self.calls.append(("test", ids)); return True
     def request_refresh(self): self.calls.append(("refresh",)); return True
+    def request_core_install(self, version): self.calls.append(("install", version))
     def set_slot_mode(self, desired): self.calls.append(("mode", desired)); return {"ok": True, "dual_slot_enabled": desired}
     def set_preferred_country(self, value): self.calls.append(("country", value)); return {"ok": True}
     def set_selection_preferences(self, country, protocol): self.calls.append(("preferences", country, protocol)); return {"ok": True}
@@ -115,6 +116,7 @@ def test_health_returns_503_when_xray_is_down(m, web_server):
         ("/api/test", {"id": "c1"}, ("test", ["c1"]), 202),
         ("/api/test", {}, ("test", None), 202),
         ("/api/refresh", {}, ("refresh",), 202),
+        ("/api/core/install", {"version": "27.1.1"}, ("install", "27.1.1"), 202),
         ("/api/mode", {"dual_slot_enabled": False}, ("mode", False), 200),
         ("/api/preferred-country", {"country": "NL"}, ("country", "NL"), 200),
         ("/api/preferences", {"country": "NL", "protocol": "VLESS"}, ("preferences", "NL", "VLESS"), 200),

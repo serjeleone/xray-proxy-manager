@@ -486,6 +486,7 @@ class SubscriptionMixin:
                     raise
 
     def refresh_subscription_sync(self, *, initial: bool = False) -> None:
+        generation = getattr(self, 'manual_generation', 0)
         attempt_at = xpm_common.now_ts()
         with self.lock:
             self.state['subscription_last_attempt_at'] = attempt_at
@@ -525,7 +526,7 @@ class SubscriptionMixin:
         # Startup already requests its own full scan in run(). Later successful
         # updates use the same scan and reset the same periodic-check interval.
         if downloaded and not initial:
-            self.request_subscription_check()
+            self.request_subscription_check(generation)
 
     def apply_subscription(
         self, configs: list[dict[str, Any]], downloaded: bool, download_error: str,
@@ -649,8 +650,8 @@ class SubscriptionMixin:
                 if self.update_interval_hours > 0 else None
             )
 
-    def refresh_subscription_job(self) -> None:
-        xpm_common.log('manual subscription refresh started')
+    def refresh_subscription_job(self, source: str = 'manual') -> None:
+        xpm_common.log(f'{source} subscription refresh started')
         try:
             self.refresh_subscription_sync(initial=False)
             with self.lock:
@@ -658,16 +659,18 @@ class SubscriptionMixin:
                 count = len(self.candidates)
             if error:
                 message = f'Подписка не обновлена: {xpm_errors.human_subscription_error(error)}'
-                xpm_common.log(f'manual subscription refresh failed; cached subscription retained: {error}', error=True)
+                xpm_common.log(f'{source} subscription refresh failed; cached subscription retained: {error}', error=True)
             else:
                 message = 'Подписка обновлена'
-                xpm_common.log(f'manual subscription refresh completed: {count} outbounds')
+                xpm_common.log(f'{source} subscription refresh completed: {count} outbounds')
         except Exception as exc:
-            xpm_common.log(f'manual subscription refresh failed: {exc}', error=True)
+            xpm_common.log(f'{source} subscription refresh failed: {exc}', error=True)
+            with self.lock:
+                self.state['subscription_error'] = self.state.get('subscription_error') or str(exc)
             message = f'Ошибка: {xpm_errors.human_subscription_error(exc)}'
         finally:
             with self.lock:
-                # A manual refresh starts a new subscription-update interval even
+                # A refresh starts a new subscription-update interval even
                 # when the current attempt fails, so the periodic loop does not
                 # immediately repeat the same request.
                 self.next_update_at = (
@@ -785,11 +788,12 @@ class SubscriptionMixin:
                 continue
             if xpm_common.now_ts() < self.next_update_at:
                 continue
-            try:
-                self.refresh_subscription_sync(initial=False)
-            except Exception as exc:
-                xpm_common.log(f'periodic subscription update failed: {exc}', error=True)
-                self.next_update_at = xpm_common.now_ts() + self.update_interval_hours * 3600
+            with self.lock:
+                job = self.state['jobs']['refresh']
+                if job.get('running') or not self.next_update_at or xpm_common.now_ts() < self.next_update_at:
+                    continue
+                job.update(running=True, message='Обновление подписки…')
+            self.refresh_subscription_job('periodic')
 
     def unique_candidate_match(self, predicate: Callable[[xpm_models.Candidate], bool]) -> xpm_models.Candidate | None:
         matches = [item for item in self.candidates if predicate(item)]

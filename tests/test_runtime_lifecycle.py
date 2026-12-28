@@ -267,7 +267,8 @@ def test_run_starts_background_workers_and_all_servers(m, manager_factory, monke
     assert not instance.state['jobs']['refresh']['startup']
     assert instance.waiting_for_first_outbound
     assert instance.state['subscription_error'] == 'outbounds unavailable'
-    assert len(started_targets) == 10  # seven workers and three servers
+    assert 'core_update_loop' in started_targets
+    assert len(started_targets) == 11  # eight workers and three servers
 
 
 def test_run_rejects_watchdog_port_for_ingress(m, manager_factory, monkeypatch):

@@ -666,10 +666,61 @@ function renderStartup(job) {
   $('startupDetail').textContent = job.detail || '';
 }
 
+let lastEventId = '';
+const panelQueue = [];
+function showPanelEvent() {
+  const event = panelQueue.shift();
+  if (!event) return;
+  toast(event.message, event.error);
+  showPanelEvent.timer = window.setTimeout(() => {
+    showPanelEvent.timer = null;
+    showPanelEvent();
+  }, 3000);
+}
+
+function renderCoreUpdate(payload) {
+  const badge = $('coreUpdateBadge');
+  const { version, installing } = payload.core_update || {};
+  badge.hidden = !version;
+  badge.closest('.hero-primary-row').classList.toggle('has-core-update', Boolean(version));
+  if (version) {
+    badge.disabled = Boolean(installing || payload.jobs?.switch?.running || payload.jobs?.refresh?.startup);
+    badge.setAttribute('aria-busy', String(Boolean(installing)));
+    badge.title = (installing ? 'Установка' : 'Установить') + ' Xray-core ' + version;
+    badge.setAttribute('aria-label', badge.title);
+    $('coreUpdateVersion').textContent = ' ' + version;
+  }
+  for (const event of payload.events || []) {
+    if (event.id <= lastEventId) continue;
+    lastEventId = event.id;
+    panelQueue.push(event);
+  }
+  if (!showPanelEvent.timer) showPanelEvent();
+}
+
+async function installCore() {
+  const version = state.payload?.core_update?.version;
+  if (!version || $('coreUpdateBadge').disabled) return;
+  const warning = state.payload.blue_green?.dual_slot_enabled
+    ? 'Новое ядро будет проверено в резервном слоте.'
+    : 'В однослотовом режиме текущие соединения прервутся.';
+  if (!window.confirm(`Установить Xray-core ${version}?\n${warning}`)) return;
+  $('coreUpdateBadge').disabled = true;
+  try {
+    await post('api/core/install', { version });
+    toast(`Установка Xray-core ${version}…`);
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    await fetchStatus(true);
+  }
+}
+
 function render(payload) {
   state.payload = payload;
   if (payload.throughput) renderThroughput(payload.throughput);
   renderStartup(payload.jobs?.refresh);
+  renderCoreUpdate(payload);
   initializeSettings(payload);
   renderProtocols(payload.protocols || []);
   renderPreferredCountries(payload);
@@ -1516,6 +1567,7 @@ function scheduleFilterSave() {
   }, 500);
 }
 
+$('coreUpdateBadge').addEventListener('click', installCore);
 $('throughputBadge').addEventListener('click', (event) => {
   const id = event.currentTarget.dataset.nextId;
   if (id) selectCandidate(id);

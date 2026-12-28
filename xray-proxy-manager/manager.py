@@ -27,10 +27,11 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import parse_qs, quote, urlparse
-from xpm import common, config, conversion, drain, errors, identity, models, openwrt, persistence, probing, runtime, selector, settings, stats, status, subscription, switch_history, switching, web
+from xpm import common, config, conversion, core_updates, drain, errors, identity, models, openwrt, persistence, probing, runtime, selector, settings, stats, status, subscription, switch_history, switching, web
 
 
 class XrayManager(
+    core_updates.CoreUpdatesMixin,
     drain.DrainMixin,
     openwrt.OpenwrtMixin,
     persistence.PersistenceMixin,
@@ -209,6 +210,7 @@ class XrayManager(
 
         self.lock = threading.RLock()
         self.switch_history = switch_history.SwitchHistory(common.WORKDIR / 'switch-history.json')
+        self.panel_events = deque(maxlen=12)
         self.switch_lock = threading.Lock()
         self.subscription_apply_lock = threading.Lock()
         self.router_lock = threading.Lock()
@@ -470,8 +472,17 @@ class XrayManager(
                     return
         if self.stop_event.is_set():
             return
+        self.restore_core()
         try:
-            self.initialize()
+            try:
+                self.initialize()
+            except Exception:
+                if not self.active_core or any(slot.running() for slot in self.slots.values()):
+                    raise
+                common.log('startup with installed core failed, trying bundled Xray-core', error=True)
+                self.commit_core(None)
+                self.cleanup_after_update()
+                self.initialize()
             self.waiting_for_first_outbound = False
         except Exception as exc:
             common.log(f'initial Xray setup failed: {exc}', error=True)
@@ -509,6 +520,8 @@ class XrayManager(
 
         with self.lock:
             self.state['jobs']['refresh'] = {'running': False, 'startup': False, 'message': ''}
+
+        threading.Thread(target=self.core_update_loop, daemon=True).start()
 
         while not self.stop_event.wait(1):
             pass

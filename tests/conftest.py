@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 import importlib.util
 import io
 import json
@@ -90,6 +91,7 @@ def manager_factory(m, candidate_factory, tmp_path):
         instance.options = {}
         instance.lock = threading.RLock()
         instance.switch_history = m.switch_history.SwitchHistory(tmp_path / 'switch-history.json')
+        instance.panel_events = deque(maxlen=12)
         instance.switch_lock = threading.Lock()
         instance.subscription_apply_lock = threading.Lock()
         instance.router_lock = threading.Lock()

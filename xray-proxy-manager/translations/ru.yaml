@@ -8,6 +8,15 @@ configuration:
   update_interval_hours:
     name: Обновление подписки, ч
     description: Интервал загрузки подписки; 0 отключает расписание.
+  xray_core_updates_enabled:
+    name: Обновления Xray-core
+    description: Проверять стабильные релизы Xray-core и разрешать установку через панель приложения.
+  xray_core_auto_install:
+    name: Автоустановка обновлений Xray-core
+    description: Устанавливать новые версии без подтверждения. В однослотовом режиме текущие соединения прервутся.
+  xray_core_check_interval_hours:
+    name: Период проверки обновлений Xray-core, ч
+    description: Интервал между проверками от 1 до 720 часов. Первая проверка выполняется при запуске.
   socks_listen_address:
     name: Адрес SOCKS5
     description: 0.0.0.0 сохраняет доступ из локальной сети; 127.0.0.1 допускает подключения только с узла Home Assistant. Требуется перезапуск.

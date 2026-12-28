@@ -8,6 +8,15 @@ configuration:
   update_interval_hours:
     name: Subscription update, hours
     description: Subscription download interval; 0 disables scheduled updates.
+  xray_core_updates_enabled:
+    name: Xray-core updates
+    description: Check for stable Xray-core releases and allow installation from the app panel.
+  xray_core_auto_install:
+    name: Install Xray-core updates automatically
+    description: Install new versions without confirmation. Single-slot mode interrupts existing connections.
+  xray_core_check_interval_hours:
+    name: Xray-core update check interval, hours
+    description: Check at startup and then every 1 to 720 hours.
   socks_listen_address:
     name: SOCKS5 listen address
     description: 0.0.0.0 preserves LAN access; 127.0.0.1 allows connections only from the Home Assistant host. Restart required.

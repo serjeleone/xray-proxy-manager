@@ -20,6 +20,8 @@ class ScanTarget(NamedTuple):
 
 
 class ProbingMixin:
+    recovering_subscription = False
+
     def validation_urls(self) -> list[str]:
         return [self.primary_test_url, self.secondary_test_url]
 
@@ -225,7 +227,7 @@ class ProbingMixin:
 
                     with log_path.open('w+', encoding='utf-8') as log_file:
                         process = subprocess.Popen(
-                            [xpm_common.XRAY_BIN, '-config', str(config_path)],
+                            [self.xray_binary, '-config', str(config_path)],
                             stdout=log_file,
                             stderr=subprocess.STDOUT,
                             text=True,
@@ -463,7 +465,7 @@ class ProbingMixin:
             if fresh_results and not self.stop_event.is_set():
                 self.handle_draining_full_scan_results(fresh_results)
 
-            if (switch_to_best and fresh_results and not self.stop_event.is_set()
+            if (switch_to_best and fresh_results and not self.recovering_subscription and not self.stop_event.is_set()
                     and self.auto_checker_enabled and self.auto_switch_best_enabled
                     and manual_generation == getattr(self, 'manual_generation', 0)):
                 healthy: list[tuple[int, str, xpm_models.Candidate]] = []
@@ -564,11 +566,13 @@ class ProbingMixin:
                 self.save_state()
                 self.start_pending_subscription_check()
 
-    def request_subscription_check(self) -> None:
+    def request_subscription_check(self, generation: int | None = None) -> None:
         with self.lock:
             # Coalesce updates while a scan is running: its snapshot may not
             # contain the new subscription, so scan the latest list afterwards.
-            self.pending_subscription_check_generation = getattr(self, 'manual_generation', 0)
+            self.pending_subscription_check_generation = (
+                getattr(self, 'manual_generation', 0) if generation is None else generation
+            )
             self.start_pending_subscription_check()
 
     def start_pending_subscription_check(self) -> None:
@@ -581,7 +585,7 @@ class ProbingMixin:
             self.request_latency_test(
                 None,
                 switch_to_best=(
-                    self.auto_switch_best_enabled
+                    self.auto_switch_best_enabled and not self.recovering_subscription
                     and generation == getattr(self, 'manual_generation', 0)
                 ),
                 source='subscription',
@@ -642,7 +646,10 @@ class ProbingMixin:
         """Return True when trying another outbound cannot fix the failure."""
         text = str(error).casefold()
         markers = (
-            'selector api недоступен',
+            'selector ',
+            'router ',
+            'openwrt',
+            'переключение режима',
             'переключение outbound уже выполняется',
             'another outbound switch is already running',
             'активный слот',
@@ -656,7 +663,73 @@ class ProbingMixin:
         if not (self.auto_checker_enabled and self.auto_switch_best_enabled):
             return None
         generation = getattr(self, 'manual_generation', 0)
-        candidates = self.failover_candidates()
+        switch_generation = self.switch_generation
+        result = self.try_failover_candidates(self.failover_candidates(), failures, generation)
+        if result is not None:
+            return result
+
+        def cancelled() -> bool:
+            return (generation != getattr(self, 'manual_generation', 0)
+                    or switch_generation != self.switch_generation
+                    or not self.auto_checker_enabled or not self.auto_switch_best_enabled
+                    or self.stop_event.is_set())
+
+        with self.lock:
+            if cancelled() or self.recovering_subscription or self.switch_lock.locked():
+                return None
+            refresh = self.state['jobs']['refresh']
+            start_refresh = not refresh.get('running')
+            now = xpm_common.now_ts()
+            last = self.state.get('failover_refresh_at')
+            if start_refresh and isinstance(last, (int, float)) and 0 <= now - last < 300:
+                self.notify_panel('Доступных outbound для переключения не найдено.', True)
+                return None
+            self.recovering_subscription = True
+            if start_refresh:
+                refresh.update(running=True, message='Обновление подписки…')
+                self.state['failover_refresh_at'] = now
+
+        try:
+            self.notify_panel('Нет доступных outbound для переключения. Обновляем подписку…', True)
+            if start_refresh:
+                self.refresh_subscription_job('failover')
+            while refresh.get('running'):
+                if cancelled() or self.stop_event.wait(0.2):
+                    return None
+            if cancelled():
+                return None
+            if self.state.get('subscription_error'):
+                self.notify_panel('Не удалось обновить подписку. Используется сохранённая копия.', True)
+                return None
+            self.notify_panel('Подписка обновлена. Проверяем доступные outbound…')
+            # The normal refresh already queues a full scan, even behind an
+            # older scan. Only this recovery cycle may switch on its results.
+            while True:
+                with self.lock:
+                    if (not self.state['jobs']['latency'].get('running')
+                            and self.pending_subscription_check_generation is None):
+                        break
+                if cancelled() or self.stop_event.wait(0.2):
+                    return None
+            if cancelled():
+                return None
+            with self.lock:
+                active = self.slots[self.active_slot_tag].candidate or self.candidate_by_id(self.active_candidate_id)
+                candidates = [item for item in self.sorted_healthy_candidates(True)
+                              if not self.same_outbound(item, active)]
+            result = self.try_failover_candidates(candidates, failures, generation)
+            if result:
+                self.notify_panel(f'Соединение восстановлено. Выполнено переключение на {result.name}.')
+            elif not cancelled():
+                self.notify_panel('Подписка обновлена. Доступных outbound для переключения не найдено.', True)
+            return result
+        finally:
+            with self.lock:
+                self.recovering_subscription = False
+
+    def try_failover_candidates(
+        self, candidates: list[xpm_models.Candidate], failures: int, generation: int,
+    ) -> xpm_models.Candidate | None:
         if not candidates:
             excluded_text = self.auto_switch_excluded or 'нет'
             xpm_common.log(

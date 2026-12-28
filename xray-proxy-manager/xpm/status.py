@@ -1,11 +1,18 @@
 from __future__ import annotations
 
 import copy
+import time
 from typing import Any
 from . import common as xpm_common, errors as xpm_errors
 
 
 class StatusMixin:
+    def notify_panel(self, message: str, error: bool = False) -> None:
+        xpm_common.log(message, error=error)
+        with self.lock:
+            self.panel_events.append({'id': str(time.time_ns()), 'message': message, 'error': error,
+                                      'at': xpm_common.now_ts()})
+
     def health_payload(self) -> dict[str, bool]:
         # Supervisor must be able to probe even while a status snapshot or a
         # subscription update holds the manager lock. Slot objects are stable.
@@ -145,6 +152,11 @@ class StatusMixin:
                 'home_assistant_host': getattr(self, 'home_assistant_host', 'host'),
                 'release_notes': xpm_common.release_notes_payload(),
                 'xray_version': self.xray_version(),
+                'core_update': {
+                    'version': self.available_core.version if self.available_core else '',
+                    'installing': self.installing_core,
+                },
+                'events': [event for event in self.panel_events if xpm_common.now_ts() - event['at'] < 30],
                 'started_at': self.started_at,
                 'switch_history': self.switch_history.payload(),
                 'xray_running': process_running,

@@ -11,6 +11,7 @@ import threading
 from pathlib import Path
 from typing import Any
 from . import common as xpm_common, config as xpm_config, errors as xpm_errors, models as xpm_models, persistence as xpm_persistence
+from .core_updates import Core
 
 
 class RuntimeMixin:
@@ -204,7 +205,7 @@ class RuntimeMixin:
 
     def xray_test(self, config_path: Path) -> tuple[bool, str]:
         result = subprocess.run(
-            [xpm_common.XRAY_BIN, '-test', '-config', str(config_path)],
+            [self.xray_binary, '-test', '-config', str(config_path)],
             capture_output=True,
             text=True,
             timeout=30,
@@ -224,16 +225,22 @@ class RuntimeMixin:
         ok = result.returncode == 0 and not any(marker in output for marker in bad_markers)
         return ok, output
 
-    def prepare_slot_config(self, slot_tag: str, candidate: xpm_models.Candidate) -> tuple[Path, bool]:
+    def prepare_slot_config(self, slot_tag: str, candidate: xpm_models.Candidate, trial_core: Core | None = None) -> tuple[Path, bool]:
         """Build and validate a slot config without interrupting the running Xray."""
         slot = self.slots[slot_tag]
         config = self.build_config(candidate, slot_tag=slot_tag)
         temp_path = slot.config_path.with_name(f'{slot.config_path.stem}.new.json')
         xpm_persistence.atomic_write_json(temp_path, config)
-        ok, output = self.xray_test(temp_path)
-        if not ok:
+        try:
+            if trial_core:
+                self.test_core_config(trial_core, temp_path)
+            else:
+                ok, output = self.xray_test(temp_path)
+                if not ok:
+                    raise xpm_errors.ProbeFailure(output or 'xray config validation failed')
+        except Exception:
             temp_path.unlink(missing_ok=True)
-            raise xpm_errors.ProbeFailure(output or 'xray config validation failed')
+            raise
         old_bytes = slot.config_path.read_bytes() if slot.config_path.exists() else None
         new_bytes = temp_path.read_bytes()
         changed = old_bytes != new_bytes
@@ -319,7 +326,7 @@ class RuntimeMixin:
                 continue
             xpm_common.log(text, prefix=f'[{slot_tag}]')
 
-    def start_slot(self, slot_tag: str, candidate: xpm_models.Candidate | None = None) -> None:
+    def start_slot(self, slot_tag: str, candidate: xpm_models.Candidate | None = None, *, trial_core: Core | None = None) -> None:
         slot = self.slots[slot_tag]
         with self.lock:
             if slot.running():
@@ -329,7 +336,11 @@ class RuntimeMixin:
                     )
                 return
         if candidate is not None:
-            self.write_slot_config(slot_tag, candidate)
+            if trial_core:
+                prepared, _ = self.prepare_slot_config(slot_tag, candidate, trial_core)
+                self.install_prepared_slot_config(slot_tag, candidate, prepared)
+            else:
+                self.write_slot_config(slot_tag, candidate)
         with self.lock:
             if slot.running():
                 if candidate is not None and slot.candidate_id != candidate.id:
@@ -341,13 +352,15 @@ class RuntimeMixin:
             slot.intentional_stop = False
             slot.observed_outbound_tag = ''
             slot.observed_outbound_at = None
+            core = trial_core or self.active_core
             process = subprocess.Popen(
-                [xpm_common.XRAY_BIN, '-config', str(slot.config_path)],
+                [str(core.binary) if core else xpm_common.XRAY_BIN, '-config', str(slot.config_path)],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,
             )
+            slot.core = core
             slot.process = process
             slot.started_at = xpm_common.now_ts()
             slot.log_thread = threading.Thread(
@@ -388,6 +401,11 @@ class RuntimeMixin:
             process.wait(timeout=5)
         with self.lock:
             slot.process = None
+            if slot.core and slot.core != self.active_core and not self.installing_core:
+                try:
+                    slot.core.binary.unlink(missing_ok=True)
+                except OSError as exc:
+                    xpm_common.log(f'could not remove retired Xray-core: {exc}', error=True)
             slot.draining = False
             slot.drain_started_at = None
             slot.drain_zero_since = None
@@ -489,7 +507,7 @@ class RuntimeMixin:
         if self._xray_version_cache:
             return self._xray_version_cache
         try:
-            result = subprocess.run([xpm_common.XRAY_BIN, 'version'], capture_output=True, text=True, timeout=5)
+            result = subprocess.run([self.xray_binary, 'version'], capture_output=True, text=True, timeout=5)
             lines = (result.stdout or result.stderr).splitlines()
             banner = lines[0].strip() if lines else 'unknown'
             self._xray_version_cache = re.sub(r'\s+\(Xray,[^)]*\)', '', banner)

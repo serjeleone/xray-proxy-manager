@@ -873,3 +873,36 @@ def test_expired_ingress_recovers_in_place(page: Page, web_app_html: str, legacy
     if legacy:
         calls.append({"type": "supervisor/api", "endpoint": "/ingress/session", "method": "post"})
     assert page.evaluate("calls") == calls
+
+
+def test_core_update_badge_resizes_and_confirms_exact_version(page, web_app_html):
+    payload = base_payload()
+    payload['core_update'] = {'version': '26.12.22', 'installing': False}
+    harness = open_app(page, web_app_html, payload)
+    badge = page.locator('#coreUpdateBadge')
+    for width in (1440, 412, 360, 320, 390):
+        page.set_viewport_size({'width': width, 'height': 850})
+        expect(badge).to_be_visible()
+        assert page.locator('#coreUpdateVersion').is_visible() == (width > 320)
+        speed = page.locator('#throughputBadge').bounding_box()
+        box = badge.bounding_box()
+        assert speed['width'] == 70 and speed['height'] == box['height'] == 26
+        assert speed['x'] - box['x'] - box['width'] == pytest.approx(6)
+        assert speed['y'] == box['y']
+        assert page.locator('#trafficButton').bounding_box()['x'] < box['x']
+        assert badge.evaluate('el => el.scrollWidth <= el.clientWidth')
+    page.once('dialog', lambda dialog: dialog.dismiss())
+    badge.click()
+    assert not harness.requests
+    page.once('dialog', lambda dialog: dialog.accept())
+    badge.click()
+    wait_for_requests(page, harness, 1)
+    assert harness.requests == [{'path': '/api/core/install', 'method': 'POST', 'body': {'version': '26.12.22'}}]
+    harness.payload['core_update']['installing'] = True
+    page.evaluate('fetchStatus(true)')
+    expect(badge).to_be_disabled()
+    harness.payload['core_update'] = {}
+    harness.payload['events'] = [{'id': '123', 'message': 'Обновление завершено', 'error': False}]
+    page.evaluate('fetchStatus(true)')
+    expect(badge).to_be_hidden()
+    expect(page.locator('#toast')).to_have_text('Обновление завершено')

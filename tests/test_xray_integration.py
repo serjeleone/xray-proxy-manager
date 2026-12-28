@@ -414,3 +414,26 @@ def test_identity_preserves_chained_outbounds_when_tags_change(manager_factory):
     renamed['routing']['balancers'][0]['selector'] = ['new-']
     after = {item.server: (item.id, item.config_revision) for item in instance.extract_candidates([renamed])}
     assert after == before
+
+
+@pytest.mark.parametrize('dual', [True, False])
+def test_core_replacement_preserves_active_outbound(live_manager, m, dual):
+    from xpm import core_updates
+    app = live_manager
+    if not dual:
+        app.set_slot_mode(False)
+    original = app.active_candidate_id
+    old_slot = app.active_slot_tag
+    old_process = app.slots[old_slot].process
+    banner = subprocess.check_output([m.common.XRAY_BIN, 'version'], text=True)
+    version = core_updates.banner_version(banner)
+    binary = app.runtime_directory() / f'xray-{version}'
+    shutil.copyfile(m.common.XRAY_BIN, binary)
+    core = core_updates.verified_core(binary, version, core_updates.sha256(binary))
+    app.stage_core = lambda release: core
+    app.install_core(core_updates.Release(version, '', ''))
+    assert app.active_core == core
+    assert app.active_candidate_id == original
+    assert app.slots[app.active_slot_tag].process is not old_process
+    assert (app.active_slot_tag != old_slot) == dual
+    assert app.check_active_tunnel()[0]

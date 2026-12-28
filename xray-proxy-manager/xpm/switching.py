@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from typing import Any
 from . import common as xpm_common, errors as xpm_errors, models as xpm_models, persistence as xpm_persistence
+from .core_updates import Core
 
 
 class SwitchingMixin:
@@ -255,6 +256,8 @@ class SwitchingMixin:
         preempt_draining: bool = False,
         emergency_failover: bool = False,
         expected_manual_generation: int | None = None,
+        trial_core: Core | None = None,
+        expected_generation: int | None = None,
     ) -> None:
         if not self.dual_slot_enabled:
             raise RuntimeError('Blue-green switching is disabled in single-slot mode')
@@ -275,6 +278,8 @@ class SwitchingMixin:
         selector_switched = False
         state_committed = False
         try:
+            if trial_core and (self.switch_generation != expected_generation or not self.dual_slot_enabled):
+                raise RuntimeError('Активный слот изменился во время подготовки обновления')
             current_selector = self.selector_status()
             with self.lock:
                 expected_selector = self.active_slot_tag
@@ -310,7 +315,7 @@ class SwitchingMixin:
                     standby.running()
                     and (
                         not self.same_outbound(candidate, standby.candidate)
-                        or force_reload
+                        or force_reload or standby.core != self.active_core
                     )
                 )
                 if standby_needs_rebuild:
@@ -325,7 +330,10 @@ class SwitchingMixin:
                 self.stop_slot(standby_tag)
             standby = self.slots[standby_tag]
             if not standby.running():
-                self.start_slot(standby_tag, candidate)
+                if trial_core:
+                    self.start_slot(standby_tag, candidate, trial_core=trial_core)
+                else:
+                    self.start_slot(standby_tag, candidate)
             elif not self.same_outbound(candidate, standby.candidate):
                 raise RuntimeError(f'{standby_tag} занят другим outbound')
 
@@ -356,6 +364,8 @@ class SwitchingMixin:
             with self.lock:
                 old_slot = self.slots[old_slot_tag]
                 rollback_candidate = old_slot.candidate or self.candidate_by_id(old_slot.candidate_id)
+                if trial_core:
+                    self.commit_core(trial_core)
                 self.active_slot_tag = standby_tag
                 self.active_candidate_id = candidate.id
                 # From this point the in-memory routing state agrees with the
@@ -528,6 +538,7 @@ class SwitchingMixin:
                     raise RuntimeError(
                         f'Rollback slot {rollback_slot_tag} stopped during selector update'
                     )
+                self.restore_slot_core(rollback_slot)
                 self.active_slot_tag = rollback_slot_tag
                 self.active_candidate_id = rollback_candidate.id
                 rollback_slot.candidate_id = rollback_candidate.id
@@ -696,6 +707,8 @@ class SwitchingMixin:
         source: str = 'internal',
         force_reload: bool = False,
         expected_manual_generation: int | None = None,
+        trial_core: Core | None = None,
+        expected_generation: int | None = None,
     ) -> None:
         """Restart xray-a in place and intentionally drop all existing flows."""
         if not self.switch_lock.acquire(blocking=False):
@@ -708,6 +721,8 @@ class SwitchingMixin:
         interrupted = False
         state_committed = False
         try:
+            if trial_core and (self.switch_generation != expected_generation or self.dual_slot_enabled):
+                raise RuntimeError('Активный слот изменился во время подготовки обновления')
             with self.lock:
                 self.state['jobs']['switch'].update({
                     'running': True,
@@ -731,7 +746,10 @@ class SwitchingMixin:
             # serving traffic. The unavoidable outage then contains only the
             # process stop/start and port readiness, not config generation or
             # `xray -test`.
-            prepared_config, _changed = self.prepare_slot_config(slot_tag, candidate)
+            if trial_core:
+                prepared_config, _changed = self.prepare_slot_config(slot_tag, candidate, trial_core)
+            else:
+                prepared_config, _changed = self.prepare_slot_config(slot_tag, candidate)
             self.ensure_switch_allowed(source, expected_manual_generation)
 
             if self.selector_control_enabled:
@@ -756,13 +774,18 @@ class SwitchingMixin:
             interrupted = True
             self.install_prepared_slot_config(slot_tag, candidate, prepared_config)
             prepared_config = None
-            self.start_slot(slot_tag)
+            if trial_core:
+                self.start_slot(slot_tag, trial_core=trial_core)
+            else:
+                self.start_slot(slot_tag)
             measured_latency, checks = self.validate_slot(slot_tag)
             self.ensure_switch_allowed(source, expected_manual_generation)
             if self.selector_control_enabled:
                 self.switch_selector(slot_tag)
             switched_at = xpm_common.now_ts()
             with self.lock:
+                if trial_core:
+                    self.commit_core(trial_core)
                 self.active_slot_tag = slot_tag
                 self.active_candidate_id = candidate.id
                 state_committed = True
@@ -903,6 +926,7 @@ class SwitchingMixin:
                 rollback_slot.drain_started_at = None
                 rollback_slot.drain_zero_since = None
                 rollback_slot.drain_protect_until = None
+                self.restore_slot_core(rollback_slot)
                 self.active_slot_tag = rollback_slot_tag
                 self.active_candidate_id = rollback_slot.candidate_id
                 self.switch_generation += 1
